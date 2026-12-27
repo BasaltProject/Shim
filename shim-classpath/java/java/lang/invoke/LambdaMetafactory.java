@@ -34,6 +34,8 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
 import java.util.Arrays;
 import java.util.List;
 import java.util.ArrayList;
@@ -706,7 +708,8 @@ public final class LambdaMetafactory {
         (out, pool, nameIndex, superIndex, interfaceIndexes,
          fieldTable.toArray(new FieldData[fieldTable.size()]),
          methodTable.toArray(new MethodData[methodTable.size()]),
-         Assembler.ACC_FINAL | Assembler.ACC_SYNTHETIC);
+         Assembler.ACC_FINAL | Assembler.ACC_SYNTHETIC,
+         genericSignature(invokedType.returnType(), interfaces, invokedName, instantiatedType));
     } catch (IOException e) {
       AssertionError error = new AssertionError();
       error.initCause(e);
@@ -716,9 +719,62 @@ public final class LambdaMetafactory {
     return out.toByteArray();
   }
 
+  /**
+   * Records the type arguments of a generic functional interface, which event buses read back from the lambda class.
+   */
+  private static String genericSignature(Class<?> type, Class[] markers, String name, MethodType instantiated) {
+    TypeVariable<?>[] variables = type.getTypeParameters();
+    if (variables.length == 0) {
+      return null;
+    }
+    Class<?>[] bound = instantiated.parameterArray();
+    for (Method method : type.getMethods()) {
+      if (!method.getName().equals(name) || !Modifier.isAbstract(method.getModifiers())
+          || method.getParameterTypes().length != bound.length) {
+        continue;
+      }
+      Class<?>[] arguments = new Class<?>[variables.length];
+      Type[] parameters = method.getGenericParameterTypes();
+      for (int i = 0; i < parameters.length; i++) {
+        bind(variables, arguments, parameters[i], bound[i]);
+      }
+      bind(variables, arguments, method.getGenericReturnType(), instantiated.returnType());
+      StringBuilder signature = new StringBuilder("Ljava/lang/Object;");
+      signature.append('L').append(type.getName().replace('.', '/')).append('<');
+      for (Class<?> argument : arguments) {
+        signature.append(descriptor(argument == null ? Object.class : argument));
+      }
+      signature.append(">;");
+      for (Class<?> marker : markers) {
+        signature.append(descriptor(marker));
+      }
+      return signature.toString();
+    }
+    return null;
+  }
+
+  private static void bind(TypeVariable<?>[] variables, Class<?>[] arguments, Type generic, Class<?> actual) {
+    for (int i = 0; i < variables.length; i++) {
+      if (generic instanceof TypeVariable && ((TypeVariable<?>) generic).getName().equals(variables[i].getName())
+          && !actual.isPrimitive()) {
+        arguments[i] = actual;
+      }
+    }
+  }
+
+  private static String descriptor(Class<?> type) {
+    String name = type.getName().replace('.', '/');
+    return type.isArray() ? name : "L" + name + ";";
+  }
+
   private static ClassLoader defineLoader(MethodType invokedType, MethodHandle implementation) {
     ClassLoader own = implementation.method.class_.loader;
     ClassLoader system = ClassLoader.getSystemClassLoader();
+    // A factory asked for at run time names only JDK types, whose loader cannot see the implementation.
+    boolean bootType = invokedType.loader == null || invokedType.loader == shim.SystemClassLoader.bootLoader();
+    if (bootType && own != null) {
+      return own;
+    }
     if (own != null && own != invokedType.loader && own != system && own != shim.SystemClassLoader.bootLoader()
         && own.getClass().getName().endsWith("PluginClassLoader")) {
       return own;
