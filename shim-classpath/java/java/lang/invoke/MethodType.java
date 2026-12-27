@@ -92,7 +92,12 @@ public final class MethodType implements java.io.Serializable, TypeDescriptor.Of
       slots += ptype == long.class || ptype == double.class ? 2 : 1;
       if (slots > 255) throw new IllegalArgumentException("too many parameter slots");
     }
-    loader = rtype.getClassLoader();
+    // Names are resolved with one loader later, so prefer one that sees every type over the boot loader.
+    ClassLoader found = rtype.getClassLoader();
+    for (int i = 0; i < ptypes.length && (found == null || found == SystemClassLoader.bootLoader()); i++) {
+      found = ptypes[i].getClassLoader();
+    }
+    loader = found;
 
     StringBuilder sb = new StringBuilder();
     sb.append('(');

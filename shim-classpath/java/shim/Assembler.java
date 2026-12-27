@@ -92,7 +92,23 @@ public class Assembler {
                                 int classFlags)
     throws IOException
   {
+    writeClass(out, pool, name, super_, interfaces, fields, methods, classFlags, null);
+  }
+
+  public static void writeClass(OutputStream out,
+                                List<PoolEntry> pool,
+                                int name,
+                                int super_,
+                                int[] interfaces,
+                                FieldData[] fields,
+                                MethodData[] methods,
+                                int classFlags,
+                                String signature)
+    throws IOException
+  {
     int codeAttributeName = ConstantPool.addUtf8(pool, "Code");
+    int signatureName = signature == null ? 0 : ConstantPool.addUtf8(pool, "Signature");
+    int signatureValue = signature == null ? 0 : ConstantPool.addUtf8(pool, signature);
 
     write4(out, 0xCAFEBABE);
     write2(out, 0); // minor version
@@ -132,7 +148,14 @@ public class Assembler {
       out.write(m.code);
     }
 
-    write2(out, 0); // attribute count
+    if (signature == null) {
+      write2(out, 0); // attribute count
+    } else {
+      write2(out, 1);
+      write2(out, signatureName + 1);
+      write4(out, 2);
+      write2(out, signatureValue + 1);
+    }
   }
 
   public static class MethodData {
